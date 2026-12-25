@@ -1,7 +1,13 @@
+from datetime import datetime, timezone
+
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime
 
 db = SQLAlchemy()
+
+
+def utcnow() -> datetime:
+    """Naive UTC time, which is what SQLite stores."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class IPAddress(db.Model):
@@ -12,10 +18,10 @@ class IPAddress(db.Model):
     geolocation = db.Column(db.String(255))
     asn = db.Column(db.String(50))
     reverse_dns = db.Column(db.String(255))
-    last_seen = db.Column(db.DateTime, default=datetime.utcnow)
+    last_seen = db.Column(db.DateTime, default=utcnow)
     tags = db.Column(db.String(500))  # comma-separated
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
     def to_dict(self):
         return {
@@ -40,7 +46,7 @@ class Domain(db.Model):
     name_servers = db.Column(db.String(500))  # comma-separated
     tags = db.Column(db.String(500))
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
     def to_dict(self):
         return {
@@ -67,7 +73,7 @@ class ThreatActor(db.Model):
     known_tools = db.Column(db.Text)
     tactics = db.Column(db.Text)
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
     def to_dict(self):
         return {
@@ -92,7 +98,7 @@ class IndicatorRelationship(db.Model):
     target_id = db.Column(db.String(255))
     relationship_type = db.Column(db.String(50))  # "hosts", "controls", "uses"
     confidence = db.Column(db.Float, default=0.0)  # 0.0-1.0
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
     def to_dict(self):
         return {

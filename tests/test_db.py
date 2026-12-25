@@ -1,20 +1,4 @@
-import pytest
 from src.db import OSINTDatabase
-from src.app import create_app
-from src.models import db
-
-
-@pytest.fixture
-def app():
-    """Create test app."""
-    app = create_app()
-    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
-
-    with app.app_context():
-        db.create_all()
-        yield app
-        db.session.remove()
-        db.drop_all()
 
 
 def test_add_and_get_ip(app):

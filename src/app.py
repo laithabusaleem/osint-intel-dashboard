@@ -1,21 +1,54 @@
+import hmac
+import ipaddress
+
 from flask import Flask, jsonify, request
-from src.config import DATABASE_URL, DEBUG, SECRET_KEY
-from src.models import db
+from pydantic import ValidationError
+from werkzeug.exceptions import HTTPException
+
+from src.config import API_TOKEN, DATABASE_URL, DEBUG, HOST, PORT
 from src.db import OSINTDatabase
+from src.models import db
+from src.schemas import DomainSchema, IPAddressSchema, ThreatActorSchema
+
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 500
 
 
-def create_app():
-    """Create Flask application."""
+def create_app(config: dict = None):
+    """Create Flask application. `config` overrides the defaults, e.g. in tests."""
     app = Flask(__name__)
     app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
-    app.config["SECRET_KEY"] = SECRET_KEY
-    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["JSON_SORT_KEYS"] = False
+    app.config["API_TOKEN"] = API_TOKEN
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+    # The database engine is created by init_app, so overrides must come first.
+    app.config.update(config or {})
+    app.json.sort_keys = False
 
     db.init_app(app)
 
     with app.app_context():
         db.create_all()
+
+    @app.before_request
+    def require_token_for_writes():
+        token = app.config["API_TOKEN"]
+        if not token or request.method in ("GET", "HEAD", "OPTIONS"):
+            return None
+        sent = request.headers.get("Authorization", "")
+        if hmac.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+            return None
+        return jsonify({"error": "Missing or invalid API token"}), 401
+
+    def search(search_function):
+        limit = request.args.get("limit", DEFAULT_LIMIT, type=int)
+        limit = max(1, min(limit, MAX_LIMIT))
+        results = search_function(request.args.get("query"), limit)
+        return jsonify({"results": [r.to_dict() for r in results], "count": len(results)})
+
+    def save(schema, key, add_function):
+        columns = schema.model_validate(request.get_json()).to_columns()
+        result = add_function(columns.pop(key), **columns)
+        return jsonify(result.to_dict()), 201
 
     # API Routes
     @app.route("/", methods=["GET"])
@@ -25,12 +58,7 @@ def create_app():
     @app.route("/api/ips", methods=["GET"])
     def get_ips():
         """List or search IPs."""
-        query = request.args.get("query")
-        limit = request.args.get("limit", 50, type=int)
-        results = OSINTDatabase.search_ips(query, limit)
-        return jsonify(
-            {"results": [ip.to_dict() for ip in results], "count": len(results)}
-        )
+        return search(OSINTDatabase.search_ips)
 
     @app.route("/api/ip/<ip>", methods=["GET"])
     def get_ip(ip):
@@ -43,17 +71,12 @@ def create_app():
     @app.route("/api/domains", methods=["GET"])
     def get_domains():
         """List or search domains."""
-        query = request.args.get("query")
-        limit = request.args.get("limit", 50, type=int)
-        results = OSINTDatabase.search_domains(query, limit)
-        return jsonify(
-            {"results": [d.to_dict() for d in results], "count": len(results)}
-        )
+        return search(OSINTDatabase.search_domains)
 
     @app.route("/api/domain/<domain>", methods=["GET"])
     def get_domain(domain):
         """Get specific domain details."""
-        result = OSINTDatabase.get_domain(domain)
+        result = OSINTDatabase.get_domain(domain.lower())
         if not result:
             return jsonify({"error": "Domain not found"}), 404
         return jsonify(result.to_dict())
@@ -61,12 +84,7 @@ def create_app():
     @app.route("/api/actors", methods=["GET"])
     def get_actors():
         """List or search threat actors."""
-        query = request.args.get("query")
-        limit = request.args.get("limit", 50, type=int)
-        results = OSINTDatabase.search_actors(query, limit)
-        return jsonify(
-            {"results": [a.to_dict() for a in results], "count": len(results)}
-        )
+        return search(OSINTDatabase.search_actors)
 
     @app.route("/api/actor/<actor>", methods=["GET"])
     def get_actor(actor):
@@ -78,77 +96,53 @@ def create_app():
 
     @app.route("/api/ip", methods=["POST"])
     def add_ip():
-        """Add new IP."""
-        data = request.get_json()
-        if not data or "ip" not in data:
-            return jsonify({"error": "IP address required"}), 400
-        try:
-            result = OSINTDatabase.add_ip(
-                ip=data["ip"],
-                geolocation=data.get("geolocation"),
-                asn=data.get("asn"),
-                reverse_dns=data.get("reverse_dns"),
-                tags=",".join(data.get("tags", [])) if data.get("tags") else None,
-                notes=data.get("notes"),
-            )
-            return jsonify(result.to_dict()), 201
-        except Exception as e:
-            return jsonify({"error": str(e)}), 400
+        """Add an IP, or update the given fields of an existing one."""
+        return save(IPAddressSchema, "ip", OSINTDatabase.add_ip)
 
     @app.route("/api/domain", methods=["POST"])
     def add_domain():
-        """Add new domain."""
-        data = request.get_json()
-        if not data or "domain" not in data:
-            return jsonify({"error": "Domain name required"}), 400
-        try:
-            result = OSINTDatabase.add_domain(
-                domain=data["domain"],
-                registered_date=data.get("registered_date"),
-                registrar=data.get("registrar"),
-                name_servers=",".join(data.get("name_servers", []))
-                if data.get("name_servers")
-                else None,
-                tags=",".join(data.get("tags", [])) if data.get("tags") else None,
-                notes=data.get("notes"),
-            )
-            return jsonify(result.to_dict()), 201
-        except Exception as e:
-            return jsonify({"error": str(e)}), 400
+        """Add a domain, or update the given fields of an existing one."""
+        return save(DomainSchema, "domain", OSINTDatabase.add_domain)
 
     @app.route("/api/actor", methods=["POST"])
     def add_actor():
-        """Add new threat actor."""
-        data = request.get_json()
-        if not data or "name" not in data:
-            return jsonify({"error": "Actor name required"}), 400
-        try:
-            result = OSINTDatabase.add_actor(
-                name=data["name"],
-                aliases=",".join(data.get("aliases", []))
-                if data.get("aliases")
-                else None,
-                attribution=data.get("attribution"),
-                active_since=data.get("active_since"),
-                known_tools=data.get("known_tools"),
-                tactics=data.get("tactics"),
-                notes=data.get("notes"),
-            )
-            return jsonify(result.to_dict()), 201
-        except Exception as e:
-            return jsonify({"error": str(e)}), 400
+        """Add a threat actor, or update the given fields of an existing one."""
+        return save(ThreatActorSchema, "name", OSINTDatabase.add_actor)
 
-    @app.errorhandler(404)
-    def not_found(error):
-        return jsonify({"error": "Endpoint not found"}), 404
+    @app.errorhandler(ValidationError)
+    def invalid_body(error):
+        details = [
+            {"field": ".".join(map(str, e["loc"])), "message": e["msg"]}
+            for e in error.errors()
+        ]
+        return jsonify({"error": "Invalid request body", "details": details}), 400
 
-    @app.errorhandler(500)
-    def server_error(error):
-        return jsonify({"error": "Internal server error"}), 500
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        return jsonify({"error": error.description}), error.code
 
     return app
 
 
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_exposure(host: str, debug: bool, token: str):
+    """Refuse to expose the debugger or unauthenticated writes to the network."""
+    if is_loopback(host):
+        return
+    if debug:
+        raise SystemExit("Refusing to start: DEBUG=true with a non-localhost HOST.")
+    if not token:
+        raise SystemExit("Refusing to start: set API_TOKEN to use a non-localhost HOST.")
+
+
 if __name__ == "__main__":
-    app = create_app()
-    app.run(debug=DEBUG, host="0.0.0.0", port=5000)
+    check_exposure(HOST, DEBUG, API_TOKEN)
+    create_app().run(debug=DEBUG, host=HOST, port=PORT)

@@ -1,146 +1,76 @@
 # OSINT Intelligence Dashboard
 
-A web-based dashboard for aggregating and querying Open Source Intelligence (OSINT) data related to threat actors, infrastructure, and indicators of compromise.
+A small Flask + SQLite JSON API for recording and searching IP addresses, domains and
+threat actors. Despite the name there is no web interface yet: it is an API only.
 
-## What It Does
+## What it does
 
-Provides a centralized repository for storing and searching:
-- IP addresses (with metadata: geolocation, ASN, reverse DNS)
-- Domains (registration details, DNS records, SSL certificates)
-- Threat actor names and aliases
-- Associated indicators and relationships
+- Stores IPs (geolocation, ASN, reverse DNS), domains (registrar, date, name servers)
+  and threat actors (aliases, attribution, tools, tactics), with notes. IPs and domains
+  can be tagged.
+- Lists entries, or searches them by substring.
+- Validates input: real IP addresses, well-formed domain names, no unknown fields.
 
-Full-text search, filtering, and tagging capabilities enable rapid intelligence correlation.
+## What it does not do
 
-## Cybersecurity Use Case
+- It does not collect or look up anything. You enter all data yourself.
+- It has no AI features and no automatic correlation between indicators. A relationship
+  table exists in `src/models.py`, but no route uses it.
+- It has no user accounts. One optional shared token protects writes.
+- The sample data is invented, apart from well-known actor names. Do not use it as
+  threat intelligence.
 
-Security researchers and incident responders can:
-- Rapidly query known malicious infrastructure
-- Correlate indicators across threat campaigns
-- Track threat actor operational infrastructure
-- Build OSINT research portfolios for reports
-- Cross-reference indicators from multiple sources
+## Setup
 
-Example: Search for all domains associated with "Wizard Spider" → retrieve registered IPs, DNS records, and related campaigns.
-
-## Pipeline Overview
-
-```
-User Input (IP/Domain/Actor)
-    ↓
-Database Query
-    ↓
-Retrieve Related Indicators (cross-reference)
-    ↓
-Display Results (filterable list)
-    ↓
-Optional: AI Summary (if OPENAI_API_KEY set)
-```
-
-## Setup & Run
-
-### Requirements
-- Python 3.10+
-- SQLite3 (included with Python)
-- Optional: OpenAI API key for AI summaries
-
-### Installation
+Requires Python 3.10+.
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/laithabusaleem/osint-intel-dashboard.git
 cd osint-intel-dashboard
 python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with your configuration (optional: OPENAI_API_KEY)
+cp .env.example .env      # optional
+
+python -m src.init_db     # optional: load sample data
+python -m src.app         # http://127.0.0.1:5000
 ```
 
-### Initialize Database
+The default SQLite file is `instance/osint.db`.
+
+## API
+
+| Request | Result |
+|---|---|
+| `GET /api/ips`, `/api/domains`, `/api/actors` | List. `?query=` searches, `?limit=` defaults to 50, maximum 500 |
+| `GET /api/ip/<ip>`, `/api/domain/<domain>`, `/api/actor/<name>` | One entry, or 404 |
+| `POST /api/ip`, `/api/domain`, `/api/actor` | Create, or update only the fields sent |
 
 ```bash
-python src/init_db.py
+curl -X POST http://127.0.0.1:5000/api/domain \
+  -H "Content-Type: application/json" \
+  -d '{"domain": "c2.example.com", "tags": ["c2"], "notes": "Seen in case 12"}'
+
+curl "http://127.0.0.1:5000/api/domains?query=c2"
 ```
 
-This creates the SQLite database and loads sample OSINT data.
+`tags`, `aliases` and `name_servers` are lists of strings without commas.
 
-### Run Server
+## Security
+
+- The server listens on `127.0.0.1` with debug mode off.
+- To listen on another address, set `HOST` and `API_TOKEN`. The app refuses to start on a
+  non-localhost address without a token, or with `DEBUG=true`. This check runs with
+  `python -m src.app`; if you use another WSGI server, set `API_TOKEN` yourself.
+- With `API_TOKEN` set, writes need `Authorization: Bearer <token>`. **Reads stay open**,
+  so do not expose sensitive data without a proxy that adds authentication and TLS.
+- `python -m src.app` uses Flask's development server. Use a real WSGI server in production.
+
+## Tests
 
 ```bash
-python src/app.py
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-Server runs on `http://localhost:5000`.
-
-### API Endpoints
-
-**Search IPs:**
-```
-GET /api/ips?query=192.168.1.1
-```
-
-**Search Domains:**
-```
-GET /api/domains?query=example.com
-```
-
-**Search Threat Actors:**
-```
-GET /api/actors?query=Wizard%20Spider
-```
-
-**Get Indicator Details:**
-```
-GET /api/ip/<ip_address>
-GET /api/domain/<domain_name>
-GET /api/actor/<actor_name>
-```
-
-**List All Indicators:**
-```
-GET /api/ips
-GET /api/domains
-GET /api/actors
-```
-
-## Example Input/Output
-
-**Request:**
-```
-GET /api/domains?query=cobalt
-```
-
-**Response:**
-```json
-{
-  "results": [
-    {
-      "id": 1,
-      "domain": "cobalt-c2.example.com",
-      "registered_date": "2023-01-15",
-      "actor_associated": "Wizard Spider",
-      "notes": "Cobalt Strike C2 server",
-      "tags": ["cobalt-strike", "c2", "malware"]
-    }
-  ],
-  "count": 1
-}
-```
-
-## Limitations
-
-- SQLite suitable for small-to-medium datasets (millions of records)
-- No distributed query capability
-- No advanced visualization beyond tabular display
-- AI summaries optional and limited to model knowledge
-- No authentication or role-based access control
-- No automated OSINT feed ingestion (manual upload only)
-
-## Architecture
-
-- `src/app.py` — Flask web server and API routes
-- `src/models.py` — SQLAlchemy ORM models
-- `src/db.py` — Database initialization and queries
-- `src/schemas.py` — Pydantic data validation
-- `src/config.py` — Configuration management
-- `tests/` — Unit and API tests
+Tests use an in-memory database and never touch the configured one.

@@ -1,5 +1,6 @@
-from src.models import db, IPAddress, Domain, ThreatActor, IndicatorRelationship
 from typing import List, Optional
+
+from src.models import Domain, IPAddress, ThreatActor, db
 
 
 class OSINTDatabase:
@@ -56,9 +57,9 @@ class OSINTDatabase:
         q = IPAddress.query
         if query:
             q = q.filter(
-                (IPAddress.ip.ilike(f"%{query}%"))
-                | (IPAddress.geolocation.ilike(f"%{query}%"))
-                | (IPAddress.notes.ilike(f"%{query}%"))
+                (IPAddress.ip.icontains(query, autoescape=True))
+                | (IPAddress.geolocation.icontains(query, autoescape=True))
+                | (IPAddress.notes.icontains(query, autoescape=True))
             )
         return q.limit(limit).all()
 
@@ -68,9 +69,9 @@ class OSINTDatabase:
         q = Domain.query
         if query:
             q = q.filter(
-                (Domain.domain.ilike(f"%{query}%"))
-                | (Domain.registrar.ilike(f"%{query}%"))
-                | (Domain.notes.ilike(f"%{query}%"))
+                (Domain.domain.icontains(query, autoescape=True))
+                | (Domain.registrar.icontains(query, autoescape=True))
+                | (Domain.notes.icontains(query, autoescape=True))
             )
         return q.limit(limit).all()
 
@@ -80,9 +81,9 @@ class OSINTDatabase:
         q = ThreatActor.query
         if query:
             q = q.filter(
-                (ThreatActor.name.ilike(f"%{query}%"))
-                | (ThreatActor.aliases.ilike(f"%{query}%"))
-                | (ThreatActor.notes.ilike(f"%{query}%"))
+                (ThreatActor.name.icontains(query, autoescape=True))
+                | (ThreatActor.aliases.icontains(query, autoescape=True))
+                | (ThreatActor.notes.icontains(query, autoescape=True))
             )
         return q.limit(limit).all()
 
